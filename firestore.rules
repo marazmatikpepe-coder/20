@@ -1,0 +1,32 @@
+rules_version='2';
+service cloud.firestore{match /databases/{d}/documents{
+ function auth(){return request.auth!=null}
+ function me(){return request.auth.uid}
+ match /users/{u}{allow read: if auth(); allow write: if auth()&&me()==u;}
+ match /names/{n}{allow read: if auth(); allow create: if auth()&&request.resource.data.uid==me();}
+ match /chats/{c}{
+  function selfOnly(){let a=resource.data.members.toSet();let b=request.resource.data.members.toSet();return a.difference(b).union(b.difference(a)).hasOnly([me()])}
+  function changed(){return request.resource.data.diff(resource.data).affectedKeys()}
+  allow get: if auth()&&(resource==null||resource.data.type!='user'||c.matches('.*'+me()+'.*'));
+  allow list: if auth()&&(me() in resource.data.members||resource.data.private==false);
+  allow create: if auth()&&request.resource.data.owner==me()&&me() in request.resource.data.members;
+  allow update: if auth()&&(me()==resource.data.owner
+   || me() in resource.data.members&&changed().hasOnly(['unread','muted'])
+   || me() in resource.data.members&&resource.data.type!='channel'&&changed().hasOnly(['unread','last'])
+   || changed().hasOnly(['members'])&&selfOnly()&&(resource.data.type!='user'||c.matches('.*'+me()+'.*')));
+  match /msgs/{m}{
+   function chat(){return get(/databases/$(d)/documents/chats/$(c)).data}
+   function sees(){return auth()&&(me() in chat().members||chat().private==false)}
+   allow read: if sees();
+   allow create: if sees()&&me() in chat().members&&request.resource.data.by==me()&&(chat().type!='channel'||chat().owner==me());
+   allow update: if sees()&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['re','views']);
+   allow delete: if auth()&&(resource.data.by==me()||chat().owner==me());
+   match /com/{x}{
+    allow read: if sees();
+    allow create: if sees()&&request.resource.data.by==me();
+    allow update: if sees()&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['re']);
+    allow delete: if auth()&&(resource.data.by==me()||chat().owner==me());
+   }
+  }
+ }
+}}
